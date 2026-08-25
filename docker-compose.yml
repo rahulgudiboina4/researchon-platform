@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  # Next.js Frontend Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://backend:8080
+      - NEXT_PUBLIC_AI_URL=http://ai-service:8000
+    depends_on:
+      - backend
+      - ai-service
+    restart: always
+
+  # FastAPI AI Model & NLP Engine
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    restart: always
+
+  # Spring Boot / SQLite Database REST Engine
+  backend:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8080:8080"
+    volumes:
+      - sqlite_data:/app/data
+    restart: always
+
+volumes:
+  sqlite_data:

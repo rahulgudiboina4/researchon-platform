@@ -1,0 +1,45 @@
+services:
+  # 1. Next.js Frontend Application
+  - type: web
+    name: researchon-frontend
+    env: node
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: researchon-backend
+          property: url
+      - key: NEXT_PUBLIC_AI_URL
+        fromService:
+          type: web
+          name: researchon-ai
+          property: url
+
+  # 2. FastAPI AI & NLP Service
+  - type: web
+    name: researchon-ai
+    env: python
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
+
+  # 3. Persistent Database REST Backend
+  - type: web
+    name: researchon-backend
+    env: python
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app/mock_backend.py
+    disk:
+      name: sqlite-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
