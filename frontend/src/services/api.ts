@@ -40,7 +40,7 @@ export const api = {
       });
       if (data.token) {
         localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data));
+        localStorage.setItem('user', JSON.stringify(data.user || data));
       }
       return data;
     } catch {
@@ -82,7 +82,7 @@ export const api = {
       });
       if (data.token) {
         localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data));
+        localStorage.setItem('user', JSON.stringify(data.user || data));
       }
       return data;
     } catch {
@@ -408,7 +408,7 @@ export const api = {
     } catch {
       const list = [];
       for (let i = 1; i <= 10; i++) {
-        list.append({
+        list.push({
           id: `topic-${i}`,
           title: `A Hybrid ${payload.keywords[0] || 'AI'} and ${payload.keywords[1] || 'Network'} Model for ${payload.interest_area || 'Healthcare'} Solutions`,
           problemStatement: `Legacy platforms in ${payload.domain} suffer from throughput bottlenecks and latency during ${payload.interest_area} operations.`,
