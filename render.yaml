@@ -24,7 +24,7 @@ services:
     env: python
     rootDir: ai-service
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    startCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.0
@@ -35,7 +35,7 @@ services:
     env: python
     rootDir: ai-service
     buildCommand: pip install -r requirements.txt
-    startCommand: python app/mock_backend.py
+    startCommand: python -m uvicorn app.mock_backend:app --host 0.0.0.0 --port ${PORT:-8080}
     disk:
       name: sqlite-data
       mountPath: /app/data
