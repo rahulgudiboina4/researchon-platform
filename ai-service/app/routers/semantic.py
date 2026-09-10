@@ -1,9 +1,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+import sqlite3
+import os
 
 router = APIRouter()
 
@@ -12,128 +11,182 @@ class ProposalCheckRequest(BaseModel):
     abstract: str
     keywords: Optional[List[str]] = []
 
-# Mock database of existing proposals in university records
-EXISTING_PROPOSALS = [
+# ---------------------------------------------------------------------------
+# Sentence-BERT model — loaded once at startup (with graceful TF-IDF fallback)
+# ---------------------------------------------------------------------------
+_sbert_model = None
+
+def _get_sbert():
+    """Lazy-load the Sentence-BERT model; return None if not installed."""
+    global _sbert_model
+    if _sbert_model is not None:
+        return _sbert_model
+    try:
+        from sentence_transformers import SentenceTransformer
+        _sbert_model = SentenceTransformer("paraphrase-MiniLM-L6-v2")
+        print("✓ Sentence-BERT model loaded.")
+        return _sbert_model
+    except Exception as e:
+        print(f"⚠ sentence-transformers not available, falling back to TF-IDF: {e}")
+        return None
+
+
+def _tfidf_similarity(input_text: str, corpus: list) -> list:
+    """Pure TF-IDF cosine similarity fallback."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+    vectorizer = TfidfVectorizer(stop_words='english')
+    full_corpus = [input_text] + corpus
+    try:
+        matrix = vectorizer.fit_transform(full_corpus)
+        sims = cosine_similarity(matrix[0:1], matrix[1:]).flatten()
+        return sims.tolist()
+    except Exception:
+        return [0.0] * len(corpus)
+
+
+def _sbert_similarity(model, input_text: str, corpus: list) -> list:
+    """Compute cosine similarity using Sentence-BERT embeddings."""
+    import numpy as np
+    all_texts = [input_text] + corpus
+    embeddings = model.encode(all_texts, convert_to_numpy=True, show_progress_bar=False)
+    input_emb = embeddings[0:1]
+    rest_emb = embeddings[1:]
+    input_norm = input_emb / (np.linalg.norm(input_emb, axis=1, keepdims=True) + 1e-10)
+    rest_norm = rest_emb / (np.linalg.norm(rest_emb, axis=1, keepdims=True) + 1e-10)
+    dot = input_norm @ rest_norm.T
+    return dot.flatten().tolist()
+
+
+# ---------------------------------------------------------------------------
+# Fetch live project pool from SQLite
+# ---------------------------------------------------------------------------
+DATABASE_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "researchon.db")
+
+def _fetch_db_projects(exclude_title: str) -> list:
+    """Read all projects from the SQLite database as comparison candidates."""
+    candidates = []
+    try:
+        conn = sqlite3.connect(DATABASE_FILE)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("SELECT title, description FROM projects")
+        for row in cursor.fetchall():
+            if row["title"].strip().lower() == exclude_title.strip().lower():
+                continue
+            candidates.append({
+                "title": row["title"],
+                "abstract": row["description"] or "",
+                "keywords": []
+            })
+        conn.close()
+    except Exception as e:
+        print(f"DB fetch for similarity check failed: {e}")
+    return candidates
+
+
+# Static reference proposals (benchmark scientific papers)
+BENCHMARK_PROPOSALS = [
     {
-        "id": "ref-1",
         "title": "Deep Learning based Lung Cancer Detection using CNN on CT Images",
         "abstract": "This research proposes a Convolutional Neural Network (CNN) architecture for early-stage lung cancer classification using chest CT scans. The system preprocesses images and extracts nodules to classify them as malignant or benign with high accuracy.",
         "keywords": ["lung cancer", "deep learning", "CNN", "CT scan", "medical imaging"]
     },
     {
-        "id": "ref-2",
         "title": "A Secure Healthcare Monitoring System using IoT and BlockChain Technology",
         "abstract": "We present a decentralized healthcare monitoring platform that records real-time patient vitals via wearable IoT sensors. The data is securely stored on an Ethereum private blockchain, using smart contracts to manage access permissions.",
         "keywords": ["IoT", "blockchain", "smart contract", "healthcare", "ethereum"]
     },
     {
-        "id": "ref-3",
         "title": "Sentiment Analysis on Twitter Data using Bidirectional Encoder Representations (BERT)",
         "abstract": "This project applies Google's BERT model to analyze public sentiment on social media. The model is fine-tuned on Twitter datasets to categorize tweets into positive, negative, or neutral sentiment, outperforming traditional LSTM networks.",
         "keywords": ["sentiment analysis", "BERT", "NLP", "transformers", "twitter"]
     },
     {
-        "id": "ref-4",
         "title": "Generative Adversarial Networks (GANs) for High Resolution Image Synthesis",
-        "abstract": "We explore deep generative models, focusing on StyleGAN architectures to synthesize high-resolution photorealistic images. The study introduces adaptive discriminator augmentation to stabilize training under limited dataset conditions.",
-        "keywords": ["GAN", "deep learning", "generative models", "computer vision", "stylegan"]
+        "abstract": "We explore deep generative models focusing on StyleGAN architectures to synthesize high-resolution photorealistic images.",
+        "keywords": ["GAN", "deep learning", "generative models", "computer vision"]
     },
     {
-        "id": "ref-5",
         "title": "Predictive Analytics in Agriculture using IoT Sensors and Random Forest Regressor",
-        "abstract": "A smart agriculture project proposing soil moisture, humidity, and temperature monitoring using LoRaWAN IoT nodes. A Random Forest model predicts optimal crop yields and water requirements based on environmental trends.",
-        "keywords": ["IoT", "agriculture", "machine learning", "random forest", "crop prediction"]
+        "abstract": "A smart agriculture project proposing soil moisture, humidity, and temperature monitoring using LoRaWAN IoT nodes. A Random Forest model predicts optimal crop yields.",
+        "keywords": ["IoT", "agriculture", "machine learning", "random forest"]
     },
     {
-        "id": "ref-6",
         "title": "Decentralized Finance (DeFi) Security: Vulnerability Detection in Ethereum Smart Contracts",
-        "abstract": "This research analyzes reentrancy and integer overflow bugs in Solidity smart contracts. By combining static analysis with symbolic execution, the framework identifies potential exploits in DeFi lending protocols.",
-        "keywords": ["blockchain", "ethereum", "smart contracts", "DeFi", "security", "solidity"]
+        "abstract": "This research analyzes reentrancy and integer overflow bugs in Solidity smart contracts using static analysis and symbolic execution.",
+        "keywords": ["blockchain", "ethereum", "smart contracts", "DeFi", "security"]
     }
 ]
 
-import requests
 
 @router.post("/check-similarity")
 def check_similarity(request: ProposalCheckRequest):
     if not request.title.strip() or not request.abstract.strip():
         raise HTTPException(status_code=400, detail="Title and Abstract cannot be empty")
 
-    comparison_pool = []
+    # Build comparison pool: live DB projects + benchmark proposals
+    comparison_pool = _fetch_db_projects(request.title)
+    comparison_pool.extend(BENCHMARK_PROPOSALS)
 
-    # Attempt to fetch live projects from the Spring Boot/Mock database
-    try:
-        response = requests.get("http://127.0.0.1:8080/api/projects", timeout=2)
-        if response.status_code == 200:
-            db_projects = response.json()
-            for p in db_projects:
-                # Exclude the current proposal being checked itself
-                if p.get("title", "").strip().lower() == request.title.strip().lower():
-                    continue
-                comparison_pool.append({
-                    "title": p.get("title", ""),
-                    "abstract": p.get("description", "") or "",
-                    "keywords": []
-                })
-    except Exception as e:
-        # Fallback to console debug if database service is starting
-        print("Live database fetch bypassed. Processing static references:", e)
-
-    # Merge database records with benchmark scientific papers
-    comparison_pool.extend(EXISTING_PROPOSALS)
-
-    # Construct corpus: input is first, followed by existing papers
-    input_text = f"{request.title}. {request.abstract}. Keywords: {' '.join(request.keywords or [])}"
-    corpus = [input_text]
-    for p in comparison_pool:
-        corpus.append(f"{p['title']}. {p['abstract']}. Keywords: {' '.join(p.get('keywords', []))}")
-
-    # Vectorize corpus using TF-IDF
-    vectorizer = TfidfVectorizer(stop_words='english')
-    try:
-        tfidf_matrix = vectorizer.fit_transform(corpus)
-    except Exception as e:
-        # Fallback if vocabulary is completely empty or error occurs
+    if not comparison_pool:
         return {
             "similarity": 0.0,
             "noveltyScore": 1.0,
-            "matches": [],
-            "recommendation": "Excellent novelty. No matching projects found in database."
+            "topMatches": [],
+            "recommendation": "Excellent novelty. No existing projects found in database.",
+            "engine": "none"
         }
 
-    # Calculate cosine similarity of input (index 0) with all other documents (index 1 to N)
-    similarities = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:]).flatten()
+    # Build text representations
+    input_text = f"{request.title}. {request.abstract}. {' '.join(request.keywords or [])}"
+    corpus = [
+        f"{p['title']}. {p.get('abstract', '')}. {' '.join(p.get('keywords', []))}"
+        for p in comparison_pool
+    ]
 
+    # Compute similarity — prefer Sentence-BERT, fall back to TF-IDF
+    model = _get_sbert()
+    engine = "Sentence-BERT (paraphrase-MiniLM-L6-v2)"
+    if model is not None:
+        try:
+            similarities = _sbert_similarity(model, input_text, corpus)
+        except Exception as e:
+            print(f"SBERT inference failed: {e}")
+            similarities = _tfidf_similarity(input_text, corpus)
+            engine = "TF-IDF (fallback)"
+    else:
+        similarities = _tfidf_similarity(input_text, corpus)
+        engine = "TF-IDF (sentence-transformers not installed)"
+
+    # Build and sort match results
     matches = []
     max_sim = 0.0
     for idx, sim in enumerate(similarities):
-        sim_percentage = float(sim)
-        if sim_percentage > max_sim:
-            max_sim = sim_percentage
-            
+        sim_pct = float(sim)
+        if sim_pct > max_sim:
+            max_sim = sim_pct
         matches.append({
             "title": comparison_pool[idx]["title"],
-            "similarity": round(sim_percentage * 100, 2),
-            "abstract": comparison_pool[idx]["abstract"],
+            "similarity": round(sim_pct * 100, 2),
+            "abstract": comparison_pool[idx].get("abstract", ""),
             "keywords": comparison_pool[idx].get("keywords", [])
         })
 
-    # Sort matches by similarity descending
     matches = sorted(matches, key=lambda x: x["similarity"], reverse=True)
+    novelty_score = max(0.0, round(1.0 - max_sim, 2))
 
-    novelty_score = max(0.0, 1.0 - max_sim)
-    
-    # Generate recommendations
-    if max_sim > 0.70:
+    # Recommendation using 0.75 threshold from proposal specification
+    if max_sim >= 0.75:
         recommendation = (
-            f"HIGH SIMILARITY ({round(max_sim*100, 1)}% matching with '{matches[0]['title']}'). "
-            "To increase novelty, we recommend pivoting the research methodology. For example, "
-            "incorporate a novel hybrid model (e.g., adding self-attention mechanism, transformer layers) "
-            "or apply the solution to a completely different, unaddressed domain/dataset."
+            f"HIGH SIMILARITY DETECTED ({round(max_sim * 100, 1)}% match with '{matches[0]['title']}'). "
+            "Your proposal is being flagged for review. To increase novelty, consider incorporating a novel "
+            "hybrid model (e.g., adding self-attention mechanism or transformer layers) or applying the solution "
+            "to a completely different, unaddressed domain or dataset."
         )
-    elif max_sim > 0.40:
+    elif max_sim >= 0.40:
         recommendation = (
-            f"MODERATE SIMILARITY ({round(max_sim*100, 1)}% match). "
+            f"MODERATE SIMILARITY ({round(max_sim * 100, 1)}% match). "
             "The topic overlaps with existing work. Consider focusing on a specific research gap such as "
             "improving edge computing resource footprints, adding differential privacy constraints, or "
             "optimizing hyper-parameters with evolutionary algorithms."
@@ -141,12 +194,14 @@ def check_similarity(request: ProposalCheckRequest):
     else:
         recommendation = (
             "EXCELLENT NOVELTY score detected! The proposal shows minimal overlap with existing university archives. "
-            "Ensure the research gap is well-defined and datasets are readily available."
+            "Ensure the research gap is well-defined and datasets are readily available for your methodology."
         )
 
     return {
         "similarity": round(max_sim * 100, 2),
-        "noveltyScore": round(novelty_score, 2),
+        "noveltyScore": novelty_score,
         "topMatches": matches[:3],
-        "recommendation": recommendation
+        "recommendation": recommendation,
+        "engine": engine
     }
+

@@ -408,6 +408,7 @@ class ProjectCreate(BaseModel):
     title: str
     description: str
     guideEmail: str
+    memberEmails: Optional[List[str]] = []
 
 class CommentCreate(BaseModel):
     content: str
@@ -880,12 +881,22 @@ def create_project(req: ProjectCreate, curr_user: dict = Depends(get_current_use
         INSERT INTO projects (id, title, description, status, guide_email, coordinator_name, progress, created_at)
         VALUES (?, ?, ?, 'PROPOSED', ?, 'apparao', 0.0, ?)""", (pid, req.title, req.description, req.guideEmail, now))
         
+        # Add the creating user as a member
         cursor.execute("INSERT INTO project_members (project_id, user_id) VALUES (?, ?)", (pid, curr_user["id"]))
+        
+        # Add any additional member emails
+        for email in (req.memberEmails or []):
+            cursor.execute("SELECT id FROM users WHERE email = ?", (email,))
+            member_row = cursor.fetchone()
+            if member_row and member_row[0] != curr_user["id"]:
+                cursor.execute("INSERT INTO project_members (project_id, user_id) VALUES (?, ?)", (pid, member_row[0]))
+        
         conn.commit()
         log_activity(curr_user["id"], "CREATE_PROJECT", f"Created project {pid}: {req.title}")
-        return {"id": pid, "title": req.title}
+        return {"id": pid, "title": req.title, "status": "PROPOSED"}
     finally:
         conn.close()
+
 
 @app.get("/api/projects/{proj_id}/comments")
 def get_comments(proj_id: str):

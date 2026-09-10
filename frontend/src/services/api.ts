@@ -33,71 +33,40 @@ async function request(url: string, options: RequestInit = {}) {
 export const api = {
   // Auth API
   async login(payload: any) {
-    try {
-      const data = await request(`${SPRING_API_BASE}/api/auth/login`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (data.token) {
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data.user || data));
-      }
-      return data;
-    } catch {
-      // Mock login fallback
-      const role = payload.email.includes('guide') ? 'GUIDE' 
-                 : payload.email.includes('coordinator') ? 'COORDINATOR'
-                 : payload.email.includes('admin') ? 'ADMIN'
-                 : 'STUDENT';
-      const mockUser = {
-        token: 'mock-jwt-token-xyz-123',
-        id: 'mock-user-uuid-1',
-        email: payload.email,
-        fullName: payload.email.split('@')[0].toUpperCase(),
-        role: role,
-        department: 'Computer Science'
-      };
-      localStorage.setItem('token', mockUser.token);
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      return mockUser;
+    const data = await request(`${SPRING_API_BASE}/api/auth/login`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data.token) {
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user || data));
     }
+    return data.user || data;
   },
 
   async signup(payload: any) {
-    try {
-      return await request(`${SPRING_API_BASE}/api/auth/register`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      return { message: "Mock Signup Success! Please log in now." };
-    }
+    return await request(`${SPRING_API_BASE}/api/auth/register`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: payload.fullName || payload.name,
+        email: payload.email,
+        password: payload.password,
+        role: payload.role || 'STUDENT',
+        phone: payload.phone || '',
+      }),
+    });
   },
 
   async googleLogin(payload: any) {
-    try {
-      const data = await request(`${SPRING_API_BASE}/api/auth/google`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (data.token) {
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data.user || data));
-      }
-      return data;
-    } catch {
-      const mockUser = {
-        token: 'mock-google-jwt-token-xyz',
-        id: 'mock-google-uuid-2',
-        email: payload.email || 'oauth-user@gmail.com',
-        fullName: payload.fullName || 'OAuth User',
-        role: payload.role || 'STUDENT',
-        department: 'Engineering'
-      };
-      localStorage.setItem('token', mockUser.token);
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      return mockUser;
+    const data = await request(`${SPRING_API_BASE}/api/auth/google`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data.token) {
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user || data));
     }
+    return data.user || data;
   },
 
   logout() {
@@ -156,7 +125,14 @@ export const api = {
     try {
       return await request(`${SPRING_API_BASE}/api/projects`, {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          title: payload.title,
+          description: payload.description,
+          guideEmail: payload.guideEmail,
+          memberEmails: Array.isArray(payload.memberEmails)
+            ? payload.memberEmails
+            : Array.from(payload.memberEmails || []),
+        })
       });
     } catch {
       return {
@@ -167,6 +143,7 @@ export const api = {
       };
     }
   },
+
 
   // Proposals API
   async getProposal(projectId: string) {

@@ -94,7 +94,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
   return (
     <html lang="en" className={theme}>
-      <body className="bg-background-light dark:bg-background-dark text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-300 relative overflow-hidden">
+      <body className="bg-background-light dark:bg-background-dark text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-300 relative overflow-x-hidden">
         {/* Ambient Aurora Orbs */}
         <div className="aurora-bg">
           <div className="aurora-blob-1" />
@@ -106,9 +106,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {isAuthPage ? (
             <main className="flex-1 flex flex-col">{children}</main>
           ) : (
-            <div className="flex flex-1 overflow-hidden h-screen">
+            <div className="flex flex-1 overflow-visible h-screen">
               {/* Sidebar Navigation */}
-              <aside className="w-64 border-r border-border-light dark:border-border-dark glass-panel flex flex-col justify-between p-4 z-20 shrink-0">
+              <aside className="w-64 border-r border-border-light dark:border-border-dark glass-panel flex flex-col justify-between p-4 z-20 shrink-0 overflow-y-auto">
                 <div className="flex flex-col gap-6">
                   {/* Logo Brand */}
                   <div className="flex items-center gap-2 px-2 py-1.5 cursor-pointer" onClick={() => router.push('/dashboard')}>

@@ -46,7 +46,7 @@ export default function LandingPage() {
   ];
 
   return (
-    <div className="flex-1 bg-[#030712] text-slate-100 min-h-screen flex flex-col bg-grid-pattern relative overflow-hidden">
+    <div className="flex-1 bg-[#030712] text-slate-100 min-h-screen flex flex-col bg-grid-pattern relative overflow-x-hidden">
       {/* Background Ambient Glows */}
       <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] rounded-full bg-brand-500/10 blur-[150px] pointer-events-none" />
       <div className="absolute bottom-[20%] right-[-10%] w-[600px] h-[600px] rounded-full bg-blue-500/10 blur-[180px] pointer-events-none" />
